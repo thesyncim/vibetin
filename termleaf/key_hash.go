@@ -1,0 +1,59 @@
+package termleaf
+
+import (
+	"encoding/binary"
+	"math/bits"
+)
+
+// KeyHashBytes returns the deterministic 64-bit keyed hash of a canonical key.
+// It is SipHash-1-3 with its 128-bit key derived from storeID. Hashes only
+// prune; leaf readers always verify complete canonical key bytes. Zero
+// allocations.
+func KeyHashBytes(storeID [16]byte, key []byte) uint64 {
+	k0 := binary.LittleEndian.Uint64(storeID[0:8])
+	k1 := binary.LittleEndian.Uint64(storeID[8:16])
+	v0 := k0 ^ 0x736f6d6570736575
+	v1 := k1 ^ 0x646f72616e646f6d
+	v2 := k0 ^ 0x6c7967656e657261
+	v3 := k1 ^ 0x7465646279746573
+
+	i := 0
+	for ; i+8 <= len(key); i += 8 {
+		m := binary.LittleEndian.Uint64(key[i : i+8])
+		v3 ^= m
+		v0, v1, v2, v3 = sipRound(v0, v1, v2, v3)
+		v0 ^= m
+	}
+	b := uint64(len(key)) << 56
+	for j := i; j < len(key); j++ {
+		b |= uint64(key[j]) << uint(8*(j-i))
+	}
+	v3 ^= b
+	v0, v1, v2, v3 = sipRound(v0, v1, v2, v3)
+	v0 ^= b
+	v2 ^= 0xff
+	v0, v1, v2, v3 = sipRound(v0, v1, v2, v3)
+	v0, v1, v2, v3 = sipRound(v0, v1, v2, v3)
+	v0, v1, v2, v3 = sipRound(v0, v1, v2, v3)
+	return v0 ^ v1 ^ v2 ^ v3
+}
+
+// sipRound passes state by value so the compiler keeps the permutation in
+// registers and inlines it without spills.
+func sipRound(v0, v1, v2, v3 uint64) (uint64, uint64, uint64, uint64) {
+	v0 += v1
+	v1 = bits.RotateLeft64(v1, 13)
+	v1 ^= v0
+	v0 = bits.RotateLeft64(v0, 32)
+	v2 += v3
+	v3 = bits.RotateLeft64(v3, 16)
+	v3 ^= v2
+	v0 += v3
+	v3 = bits.RotateLeft64(v3, 21)
+	v3 ^= v0
+	v2 += v1
+	v1 = bits.RotateLeft64(v1, 17)
+	v1 ^= v2
+	v2 = bits.RotateLeft64(v2, 32)
+	return v0, v1, v2, v3
+}

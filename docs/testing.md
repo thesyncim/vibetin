@@ -14,6 +14,7 @@ Runnable doc examples live in:
 - [`tin/example_test.go`](../tin/example_test.go) — `ExampleIndex_Score`, `ExampleWriteSealedStream`
 - [`pgfts/example_test.go`](../pgfts/example_test.go) — `ExampleMatch`
 - [`trgm/example_test.go`](../trgm/example_test.go) — `ExampleTrigramIndex_SearchTopKInto`
+- [`termleaf/example_test.go`](../termleaf/example_test.go) — `Example`, `ExampleCutLeaves`
 
 ## Fuzz Smoke Targets
 
@@ -21,6 +22,7 @@ Runnable doc examples live in:
 go test -run=^$ -fuzz=FuzzParseAndFold -fuzztime=2s ./tin
 go test -run=^$ -fuzz=FuzzParseAndEval -fuzztime=2s ./pgfts
 go test -run=^$ -fuzz=FuzzExtractAndCodec -fuzztime=2s ./trgm
+go test -run=^$ -fuzz=FuzzOpenLeaf -fuzztime=2s ./termleaf
 ```
 
 ## Benchmarks
@@ -29,6 +31,7 @@ go test -run=^$ -fuzz=FuzzExtractAndCodec -fuzztime=2s ./trgm
 GOEXPERIMENT=simd go test -run=^$ -bench='^(BenchmarkFoldASCIIWide|BenchmarkScan|BenchmarkBM25Wide|BenchmarkWandTopKSOTA|BenchmarkScoreTopKUniformSealed|BenchmarkSealedStreamTopK)$' -benchmem -benchtime=500ms ./tin
 GOEXPERIMENT=simd go test -run=^$ -bench='^(BenchmarkToTSVectorIntoEnglish|BenchmarkToTSVectorIntoPortuguese|BenchmarkParseTSQueryInto|BenchmarkMatchBoolean|BenchmarkRank|BenchmarkRankCD|BenchmarkBP128Unpack128)$' -benchmem -benchtime=500ms ./pgfts
 GOEXPERIMENT=simd go test -run=^$ -bench='^(BenchmarkSIMDIntersect|BenchmarkBP128Decode|BenchmarkExtractAndSimilarity)$' -benchmem -benchtime=500ms ./trgm
+GOEXPERIMENT=simd go test -run=^$ -bench='BenchmarkIndexTermLeafHotEquality/term-leaf/|BenchmarkIndexTermLeafBytes/' -benchmem -benchtime=250ms ./termleaf
 ```
 
 ## Cross-Compilation Matrix

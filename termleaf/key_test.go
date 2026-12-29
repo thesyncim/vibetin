@@ -1,0 +1,694 @@
+package termleaf
+
+import (
+	"bytes"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func indexTerm(kind KeyKind, raw string) KeyComponent {
+	return KeyComponent{
+		Kind: kind, Direction: Ascending, JSON: []byte(raw),
+	}
+}
+
+func TestIndexTermCatalogWidth(t *testing.T) {
+	var terms [MaxComponents + 1]KeyComponent
+	for i := range terms {
+		terms[i] = indexTerm(KindNumber, strconv.Itoa(i))
+	}
+	for width := 1; width <= MaxComponents; width++ {
+		key := mustIndexTermKey(t, terms[:width]...)
+		if size, ok := KeyEncodedSize(terms[:width]); !ok || size != len(key) {
+			t.Fatalf("width %d size %d, want %d", width, size, len(key))
+		}
+		if null, ok := KeyContainsNull(key); !ok || null {
+			t.Fatalf("invalid key at width %d", width)
+		}
+	}
+	// A well-formed ninth component must be rejected on decode too.
+	key := mustIndexTermKey(t, terms[:MaxComponents]...)
+	extra := mustIndexTermKey(t, terms[MaxComponents])
+	if ValidKey(append(key[:len(key)-1], extra[1:]...)) {
+		t.Fatal("accepted a tuple wider than the page catalog")
+	}
+}
+
+func mustIndexTermKey(t testing.TB, components ...KeyComponent) []byte {
+	t.Helper()
+	key, ok := AppendKey(nil, components)
+	if !ok {
+		t.Fatalf("AppendKey(%q) rejected", components)
+	}
+	if !ValidKey(key) {
+		t.Fatalf("AppendKey(%q) emitted invalid key %x", components, key)
+	}
+	return key
+}
+
+func TestIndexTermSemanticCanonicalization(t *testing.T) {
+	numberSpellings := []string{
+		"1", "1.0", "1e0", "1.000e+0", "0.10e1",
+	}
+	wantNumber := mustIndexTermKey(t, indexTerm(KindNumber, numberSpellings[0]))
+	for _, spelling := range numberSpellings[1:] {
+		got := mustIndexTermKey(t, indexTerm(KindNumber, spelling))
+		if !bytes.Equal(got, wantNumber) {
+			t.Fatalf("number %q = %x, want canonical %x", spelling, got, wantNumber)
+		}
+	}
+	zero := mustIndexTermKey(t, indexTerm(KindNumber, "0"))
+	for _, spelling := range []string{"-0", "0.0", "-0e999"} {
+		got := mustIndexTermKey(t, indexTerm(KindNumber, spelling))
+		if !bytes.Equal(got, zero) {
+			t.Fatalf("zero %q = %x, want %x", spelling, got, zero)
+		}
+	}
+
+	stringSpellings := []string{
+		`"A/😀"`,
+		`"\u0041\/\ud83d\ude00"`,
+		`"\u0041/\uD83D\uDE00"`,
+	}
+	wantString := mustIndexTermKey(t, indexTerm(KindString, stringSpellings[0]))
+	for _, spelling := range stringSpellings[1:] {
+		got := mustIndexTermKey(t, indexTerm(KindString, spelling))
+		if !bytes.Equal(got, wantString) {
+			t.Fatalf("string %q = %x, want decoded canonical %x", spelling, got, wantString)
+		}
+	}
+}
+
+func TestIndexTermTypeOrderAndCompoundBoundaries(t *testing.T) {
+	ordered := [][]byte{
+		mustIndexTermKey(t, indexTerm(KindNull, "null")),
+		mustIndexTermKey(t, indexTerm(KindBool, "false")),
+		mustIndexTermKey(t, indexTerm(KindBool, "true")),
+		mustIndexTermKey(t, indexTerm(KindNumber, "-1")),
+		mustIndexTermKey(t, indexTerm(KindNumber, "0")),
+		mustIndexTermKey(t, indexTerm(KindNumber, "1")),
+		mustIndexTermKey(t, indexTerm(KindString, `""`)),
+		mustIndexTermKey(t, indexTerm(KindString, `"a"`)),
+	}
+	for i := 1; i < len(ordered); i++ {
+		if bytes.Compare(ordered[i-1], ordered[i]) >= 0 {
+			t.Fatalf("key %d (%x) does not sort before %d (%x)", i-1, ordered[i-1], i, ordered[i])
+		}
+	}
+
+	short := mustIndexTermKey(t, indexTerm(KindString, `"tenant"`))
+	long := mustIndexTermKey(t,
+		indexTerm(KindString, `"tenant"`),
+		indexTerm(KindNumber, "7"),
+	)
+	if bytes.HasPrefix(long, short) {
+		t.Fatalf("complete tuple %x is a prefix of %x", short, long)
+	}
+	if bytes.Compare(short, long) >= 0 {
+		t.Fatalf("short tuple %x does not sort before its extension %x", short, long)
+	}
+
+	left := mustIndexTermKey(t,
+		indexTerm(KindString, `"ab"`),
+		indexTerm(KindString, `"c"`),
+	)
+	right := mustIndexTermKey(t,
+		indexTerm(KindString, `"a"`),
+		indexTerm(KindString, `"bc"`),
+	)
+	if bytes.Equal(left, right) {
+		t.Fatalf("compound boundaries collapsed: %x", left)
+	}
+}
+
+func TestIndexTermRejectsInvalidWithoutPartialAppend(t *testing.T) {
+	huge := make([]byte, MaxKeyBytes+1)
+	for i := range huge {
+		huge[i] = '1'
+	}
+	wideString := `"` + strings.Repeat("x", MaxKeyBytes/2) + `"`
+	cases := []struct {
+		name       string
+		components []KeyComponent
+	}{
+		{name: "empty"},
+		{name: "zero direction", components: []KeyComponent{{Kind: KindNull, JSON: []byte("null")}}},
+		{name: "unknown direction", components: []KeyComponent{{Kind: KindNull, Direction: 2, JSON: []byte("null")}}},
+		{name: "invalid kind", components: []KeyComponent{indexTerm(KindInvalid, "null")}},
+		{name: "array", components: []KeyComponent{indexTerm(KindArray, "[]")}},
+		{name: "object", components: []KeyComponent{indexTerm(KindObject, "{}")}},
+		{name: "kind mismatch", components: []KeyComponent{indexTerm(KindNumber, `"1"`)}},
+		{name: "null whitespace", components: []KeyComponent{indexTerm(KindNull, "null ")}},
+		{name: "bool case", components: []KeyComponent{indexTerm(KindBool, "TRUE")}},
+		{name: "malformed number", components: []KeyComponent{indexTerm(KindNumber, "01")}},
+		{name: "malformed string", components: []KeyComponent{indexTerm(KindString, `"\ud800"`)}},
+		{name: "container as string", components: []KeyComponent{indexTerm(KindString, "{}")}},
+		{name: "huge", components: []KeyComponent{{
+			Kind: KindNumber, Direction: Ascending, JSON: huge,
+		}}},
+		{name: "oversized compound", components: []KeyComponent{
+			indexTerm(KindString, wideString),
+			indexTerm(KindString, wideString),
+		}},
+		{name: "too many", components: slices.Repeat([]KeyComponent{indexTerm(KindNull, "null")}, MaxComponents+1)},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			backing := make([]byte, 3, 64)
+			copy(backing, "pre")
+			before := append([]byte(nil), backing...)
+			got, ok := AppendKey(backing, test.components)
+			if ok || len(got) != len(backing) || &got[0] != &backing[0] ||
+				!bytes.Equal(got, before) {
+				t.Fatalf("failure changed dst: got=(%x,%v), want %x", got, ok, before)
+			}
+		})
+	}
+}
+
+func TestIndexTermKeyExactSizeBoundary(t *testing.T) {
+	payload := strings.Repeat("x", MaxKeyBytes-5)
+	component := indexTerm(KindString, `"`+payload+`"`)
+	key := mustIndexTermKey(t, component)
+	if len(key) != MaxKeyBytes {
+		t.Fatalf("boundary key size = %d, want %d", len(key), MaxKeyBytes)
+	}
+	if size, ok := KeyEncodedSize([]KeyComponent{component}); !ok || size != len(key) {
+		t.Fatalf("boundary encoded size = %d,%v want %d,true", size, ok, len(key))
+	}
+	tooLarge := indexTerm(KindString, `"`+payload+"x"+`"`)
+	if got, ok := AppendKey(nil, []KeyComponent{tooLarge}); ok || got != nil {
+		t.Fatalf("oversized canonical key = (%x,%v), want (nil,false)", got, ok)
+	}
+	if size, ok := KeyEncodedSize([]KeyComponent{tooLarge}); ok || size != 0 {
+		t.Fatalf("oversized encoded size = %d,%v want 0,false", size, ok)
+	}
+}
+
+func TestIndexTermKeyValidationRejectsMalformed(t *testing.T) {
+	valid := mustIndexTermKey(t,
+		indexTerm(KindString, `"tenant"`),
+		indexTerm(KindNumber, "7"),
+	)
+	number := mustIndexTermKey(t, indexTerm(KindNumber, "1"))
+	nonCanonicalNumber := append([]byte(nil), number[:len(number)-2]...)
+	nonCanonicalNumber = append(nonCanonicalNumber, 1)
+	nonCanonicalNumber = append(nonCanonicalNumber, number[len(number)-2:]...)
+	cases := [][]byte{
+		nil,
+		{indexTermKeyVersion, indexTermKeyTerminator},
+		append([]byte{2}, valid[1:]...),
+		append([]byte(nil), valid[:len(valid)-1]...),
+		append(append([]byte(nil), valid...), 1),
+		{indexTermKeyVersion, 0xff, indexTermKeyTerminator},
+		append(append([]byte{indexTermKeyVersion}, bytes.Repeat([]byte{0x10}, MaxComponents+1)...), indexTermKeyTerminator),
+		nonCanonicalNumber,
+	}
+	for _, key := range cases {
+		if ValidKey(key) {
+			t.Fatalf("malformed key accepted: %x", key)
+		}
+		if _, ok := KeyContainsNull(key); ok {
+			t.Fatalf("malformed key accepted by null inspection: %x", key)
+		}
+		if _, ok := OpenKeyRecord(testStoreID, key); ok {
+			t.Fatalf("malformed key record accepted: %x", key)
+		}
+	}
+}
+
+func TestKeyContainsNull(t *testing.T) {
+	cases := []struct {
+		name       string
+		components []KeyComponent
+		want       bool
+	}{
+		{
+			name: "only null",
+			components: []KeyComponent{
+				indexTerm(KindNull, "null"),
+			},
+			want: true,
+		},
+		{
+			name: "compound leading null",
+			components: []KeyComponent{
+				indexTerm(KindNull, "null"),
+				indexTerm(KindString, `"tenant"`),
+			},
+			want: true,
+		},
+		{
+			name: "compound trailing null",
+			components: []KeyComponent{
+				indexTerm(KindNumber, "7"),
+				indexTerm(KindNull, "null"),
+			},
+			want: true,
+		},
+		{
+			name: "non-null",
+			components: []KeyComponent{
+				indexTerm(KindBool, "false"),
+				indexTerm(KindString, `"tenant"`),
+			},
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			key := mustIndexTermKey(t, test.components...)
+			got, valid := KeyContainsNull(key)
+			if !valid || got != test.want {
+				t.Fatalf("KeyContainsNull = (%v,%v), want (%v,true)",
+					got, valid, test.want)
+			}
+		})
+	}
+}
+
+func TestIndexTermRouteIsKeyedButCanonicalBytesAreIdentity(t *testing.T) {
+	a := mustIndexTermKey(t, indexTerm(KindString, `"alpha"`))
+	b := mustIndexTermKey(t, indexTerm(KindString, `"beta"`))
+	firstStore := [16]byte{1, 2, 3, 4}
+	secondStore := [16]byte{4, 3, 2, 1}
+	firstHash := RouteHash(firstStore, a)
+	if second := RouteHash(secondStore, a); second == firstHash {
+		t.Fatalf("different StoreIDs produced the same test route %#x", firstHash)
+	}
+
+	record, ok := OpenKeyRecord(firstStore, a)
+	if !ok || !record.Matches(firstHash, a) {
+		t.Fatalf("record did not match its canonical key: %+v", record)
+	}
+	// Force a routing collision. Identity still consults the complete key.
+	collision := KeyRecord{RouteHash: record.RouteHash, Canonical: b}
+	if record.SameIdentity(collision) || record.Matches(record.RouteHash, b) {
+		t.Fatal("forced hash collision merged distinct canonical terms")
+	}
+	equal := KeyRecord{
+		RouteHash: record.RouteHash,
+		Canonical: append([]byte(nil), a...),
+	}
+	if !record.SameIdentity(equal) {
+		t.Fatal("equal canonical bytes did not match")
+	}
+}
+
+func TestIndexTermIntegerSpellingProperty(t *testing.T) {
+	for value := -1000; value <= 1000; value++ {
+		plain := strconv.Itoa(value)
+		exponent := plain + "e0"
+		decimal := plain + ".000"
+		want := mustIndexTermKey(t, indexTerm(KindNumber, plain))
+		for _, spelling := range []string{exponent, decimal} {
+			got := mustIndexTermKey(t, indexTerm(KindNumber, spelling))
+			if !bytes.Equal(got, want) {
+				t.Fatalf("%q = %x, want %q = %x", spelling, got, plain, want)
+			}
+		}
+	}
+}
+
+func TestIndexTermWarmAppendAllocations(t *testing.T) {
+	components := []KeyComponent{
+		indexTerm(KindString, `"tenant\u0000west"`),
+		indexTerm(KindNumber, "-123456.7500e-2"),
+		indexTerm(KindBool, "true"),
+	}
+	dst := make([]byte, 0, 128)
+	want, ok := AppendKey(dst[:0], components)
+	if !ok {
+		t.Fatal("warm key rejected")
+	}
+	wantHash := RouteHash(testStoreID, want)
+	var sink []byte
+	var hashSink uint64
+	allocs := testing.AllocsPerRun(1000, func() {
+		var encoded bool
+		sink, encoded = AppendKey(dst[:0], components)
+		if !encoded {
+			panic("AppendKey failed")
+		}
+		hashSink = RouteHash(testStoreID, sink)
+	})
+	if allocs != 0 {
+		t.Fatalf("warm append/hash allocations = %g, want 0", allocs)
+	}
+	if !bytes.Equal(sink, want) || hashSink != wantHash {
+		t.Fatal("warm append/hash changed output")
+	}
+}
+
+func FuzzAppendKey(f *testing.F) {
+	f.Add(uint8(KindNumber), uint8(Ascending), "1.00e0")
+	f.Add(uint8(KindString), uint8(Ascending), `"\u0041"`)
+	f.Add(uint8(KindArray), uint8(Ascending), "[]")
+	f.Add(uint8(KindBool), uint8(0), "true")
+	f.Fuzz(func(t *testing.T, kind, direction uint8, raw string) {
+		if len(raw) > MaxKeyBytes+32 {
+			t.Skip()
+		}
+		component := KeyComponent{
+			Kind: KeyKind(kind), Direction: KeyDirection(direction),
+			JSON: []byte(raw),
+		}
+		backing := make([]byte, 4, MaxKeyBytes+16)
+		copy(backing, "seed")
+		before := append([]byte(nil), backing...)
+		size, sized := KeyEncodedSize([]KeyComponent{component})
+		got, ok := AppendKey(backing, []KeyComponent{component})
+		if ok != sized {
+			t.Fatalf(
+				"size/append admission differs: size=%d,%v append=%v",
+				size, sized, ok,
+			)
+		}
+		if !ok {
+			if len(got) != len(backing) || !bytes.Equal(got, before) {
+				t.Fatalf("rejected append changed dst: %x => %x", before, got)
+			}
+			return
+		}
+		key := got[len(backing):]
+		if size != len(key) {
+			t.Fatalf("encoded size=%d, appended=%d", size, len(key))
+		}
+		if !ValidKey(key) {
+			t.Fatalf("accepted input emitted invalid key: kind=%d direction=%d raw=%q key=%x",
+				kind, direction, raw, key)
+		}
+	})
+}
+
+func BenchmarkAppendKeyScalar(b *testing.B) {
+	components := []KeyComponent{indexTerm(KindString, `"customer\u0000west"`)}
+	dst := make([]byte, 0, 64)
+	b.ReportAllocs()
+	b.SetBytes(int64(len(components[0].JSON)))
+	for b.Loop() {
+		var ok bool
+		dst, ok = AppendKey(dst[:0], components)
+		if !ok {
+			b.Fatal("encoding failed")
+		}
+	}
+}
+
+func BenchmarkAppendKeyCompoundAndRoute(b *testing.B) {
+	components := []KeyComponent{
+		indexTerm(KindString, `"tenant-west"`),
+		indexTerm(KindNumber, "-123456.7500e-2"),
+		indexTerm(KindBool, "true"),
+	}
+	dst := make([]byte, 0, 128)
+	var route uint64
+	b.ReportAllocs()
+	for b.Loop() {
+		var ok bool
+		dst, ok = AppendKey(dst[:0], components)
+		if !ok {
+			b.Fatal("encoding failed")
+		}
+		route = RouteHash(testStoreID, dst)
+	}
+	_ = route
+}
+
+func TestIndexTermPrefixBoundsLexicalOrderAndDisambiguation(t *testing.T) {
+	// Include tricky prefixes: empty string, "a", "a\u0000", "ab", "b",
+	// plus null, false, true, negative/zero/positive numbers.
+	firstCols := []KeyComponent{
+		indexTerm(KindNull, "null"),
+		indexTerm(KindBool, "false"),
+		indexTerm(KindBool, "true"),
+		indexTerm(KindNumber, "-10"),
+		indexTerm(KindNumber, "0"),
+		indexTerm(KindNumber, "10"),
+		indexTerm(KindString, `""`),
+		indexTerm(KindString, `"a"`),
+		indexTerm(KindString, `"a\u0000"`),
+		indexTerm(KindString, `"ab"`),
+		indexTerm(KindString, `"b"`),
+	}
+	secondCols := []KeyComponent{
+		indexTerm(KindNull, "null"),
+		indexTerm(KindBool, "false"),
+		indexTerm(KindBool, "true"),
+		indexTerm(KindNumber, "-1"),
+		indexTerm(KindNumber, "0"),
+		indexTerm(KindNumber, "5"),
+		indexTerm(KindNumber, "10"),
+		indexTerm(KindString, `""`),
+		indexTerm(KindString, `"z"`),
+	}
+
+	type tuple struct {
+		c0, c1 int
+		key    []byte
+	}
+	var all []tuple
+	for i, c0 := range firstCols {
+		for j, c1 := range secondCols {
+			all = append(all, tuple{
+				c0: i, c1: j,
+				key: mustIndexTermKey(t, c0, c1),
+			})
+		}
+	}
+
+	// Verify 1-component prefix equality bounds [lower, upper).
+	for i, c0 := range firstCols {
+		lower, ok := AppendPrefixLower(nil, []KeyComponent{c0})
+		if !ok {
+			t.Fatalf("AppendPrefixLower(%d) failed", i)
+		}
+		upper, ok := AppendPrefixUpper(nil, []KeyComponent{c0})
+		if !ok {
+			t.Fatalf("AppendPrefixUpper(%d) failed", i)
+		}
+		if bytes.Compare(lower, upper) >= 0 {
+			t.Fatalf("prefix %d: lower %x >= upper %x", i, lower, upper)
+		}
+		if ValidKey(lower) || ValidKey(upper) {
+			t.Fatalf("prefix bounds must not validate as complete canonical keys")
+		}
+		for _, item := range all {
+			inRange := bytes.Compare(item.key, lower) >= 0 && bytes.Compare(item.key, upper) < 0
+			want := item.c0 == i
+			if inRange != want {
+				t.Fatalf("prefix c0=%d on (%d,%d): inRange=%v want=%v", i, item.c0, item.c1, inRange, want)
+			}
+			if item.c0 < i && bytes.Compare(item.key, lower) >= 0 {
+				t.Fatalf("tuple (%d,%d) not < lower(%d)", item.c0, item.c1, i)
+			}
+			if item.c0 > i && bytes.Compare(item.key, upper) < 0 {
+				t.Fatalf("tuple (%d,%d) not >= upper(%d)", item.c0, item.c1, i)
+			}
+		}
+	}
+
+	// Verify prefix + trailing range across all 4 inclusivity combinations.
+	for i, c0 := range firstCols {
+		for loIdx := 0; loIdx < len(secondCols); loIdx++ {
+			for hiIdx := loIdx; hiIdx < len(secondCols); hiIdx++ {
+				for _, loInc := range []bool{true, false} {
+					for _, hiInc := range []bool{true, false} {
+						loComp := []KeyComponent{c0, secondCols[loIdx]}
+						hiComp := []KeyComponent{c0, secondCols[hiIdx]}
+						var lower, upper []byte
+						var ok bool
+						if loInc {
+							lower, ok = AppendPrefixLower(nil, loComp)
+						} else {
+							lower, ok = AppendPrefixUpper(nil, loComp)
+						}
+						if !ok {
+							t.Fatal("lower bound failed")
+						}
+						if hiInc {
+							upper, ok = AppendPrefixUpper(nil, hiComp)
+						} else {
+							upper, ok = AppendPrefixLower(nil, hiComp)
+						}
+						if !ok {
+							t.Fatal("upper bound failed")
+						}
+						for _, item := range all {
+							inRange := bytes.Compare(lower, upper) < 0 &&
+								bytes.Compare(item.key, lower) >= 0 &&
+								bytes.Compare(item.key, upper) < 0
+							want := item.c0 == i &&
+								(item.c1 > loIdx || (loInc && item.c1 == loIdx)) &&
+								(item.c1 < hiIdx || (hiInc && item.c1 == hiIdx))
+							if inRange != want {
+								t.Fatalf(
+									"range c0=%d c1 in [%d(%v), %d(%v)] on (%d,%d): got=%v want=%v",
+									i, loIdx, loInc, hiIdx, hiInc, item.c0, item.c1, inRange, want,
+								)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestIndexTermPrefixBoundsRejectInvalidWithoutPartialAppend(t *testing.T) {
+	payload := strings.Repeat("x", MaxKeyBytes-5)
+	boundary := indexTerm(KindString, `"`+payload+`"`)
+	lower, ok := AppendPrefixLower(nil, []KeyComponent{boundary})
+	if !ok || len(lower) != MaxKeyBytes-1 {
+		t.Fatalf("boundary prefix lower = (%d,%v), want (%d,true)", len(lower), ok, MaxKeyBytes-1)
+	}
+	upper, ok := AppendPrefixUpper(nil, []KeyComponent{boundary})
+	if !ok || len(upper) != MaxKeyBytes {
+		t.Fatalf("boundary prefix upper = (%d,%v), want (%d,true)", len(upper), ok, MaxKeyBytes)
+	}
+
+	tooLarge := indexTerm(KindString, `"`+payload+"x"+`"`)
+	badCases := [][]KeyComponent{
+		nil,
+		{indexTerm(KindArray, "[]")},
+		{tooLarge},
+		slices.Repeat([]KeyComponent{indexTerm(KindNull, "null")}, MaxComponents+1),
+	}
+	for i, components := range badCases {
+		backing := make([]byte, 3, 64)
+		copy(backing, "pre")
+		before := append([]byte(nil), backing...)
+		if got, ok := AppendPrefixLower(backing, components); ok || len(got) != len(backing) || !bytes.Equal(got, before) {
+			t.Fatalf("case %d lower mutated dst: (%x,%v)", i, got, ok)
+		}
+		if got, ok := AppendPrefixUpper(backing, components); ok || len(got) != len(backing) || !bytes.Equal(got, before) {
+			t.Fatalf("case %d upper mutated dst: (%x,%v)", i, got, ok)
+		}
+	}
+}
+
+func TestIndexTermPrefixBoundsOnVJTLLeafRange(t *testing.T) {
+	// Build a real VJTL leaf with 3-column compound keys (region, status, score)
+	// and verify leaf.Range(lower, upper) returns exact matching compound keys.
+	regions := []string{`"ap"`, `"eu"`, `"us"`, `"us-east"`}
+	statuses := []string{`"active"`, `"paused"`}
+	scores := []string{"1", "5", "10", "20"}
+
+	var terms []Term
+	var live [TileChunks]uint64
+	live[0] = 1
+	storeID := indexTermLeafTestStoreID()
+	posting := buildTestPosting(t, 1, &live, &live)
+	lookup := func(tileID uint32) *[TileChunks]uint64 {
+		if tileID == 1 {
+			return &live
+		}
+		return nil
+	}
+
+	for _, r := range regions {
+		for _, st := range statuses {
+			for _, sc := range scores {
+				k := mustIndexTermKey(t,
+					indexTerm(KindString, r),
+					indexTerm(KindString, st),
+					indexTerm(KindNumber, sc),
+				)
+				rec, ok := OpenKeyRecord(storeID, k)
+				if !ok {
+					t.Fatalf("OpenKeyRecord failed for %x", k)
+				}
+				terms = append(terms, Term{
+					Key:      rec,
+					Postings: []LeafPosting{posting},
+				})
+			}
+		}
+	}
+	encoded, err := Append(nil, storeID, terms)
+	if err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	view, err := Open(encoded, storeID, lookup)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+
+	// 1) Prefix equality: region = "us" (must NOT match "us-east")
+	lo, ok := AppendPrefixLower(nil, []KeyComponent{indexTerm(KindString, `"us"`)})
+	if !ok {
+		t.Fatal("prefix lower failed")
+	}
+	hi, ok := AppendPrefixUpper(nil, []KeyComponent{indexTerm(KindString, `"us"`)})
+	if !ok {
+		t.Fatal("prefix upper failed")
+	}
+	count := 0
+	it := view.Range(lo, hi)
+	for {
+		k, _, next := it.Next()
+		if !next {
+			break
+		}
+		if !bytes.HasPrefix(k, lo) {
+			t.Fatalf("unexpected key %x outside prefix %x", k, lo)
+		}
+		count++
+	}
+	if count != len(statuses)*len(scores) {
+		t.Fatalf("region=\"us\" count = %d, want %d", count, len(statuses)*len(scores))
+	}
+
+	// 2) 2-column prefix + trailing range: region = "us" AND status = "active" AND score > 1 AND score <= 10
+	lo, ok = AppendPrefixUpper(nil, []KeyComponent{
+		indexTerm(KindString, `"us"`),
+		indexTerm(KindString, `"active"`),
+		indexTerm(KindNumber, "1"),
+	})
+	if !ok {
+		t.Fatal("prefix range lower failed")
+	}
+	hi, ok = AppendPrefixUpper(nil, []KeyComponent{
+		indexTerm(KindString, `"us"`),
+		indexTerm(KindString, `"active"`),
+		indexTerm(KindNumber, "10"),
+	})
+	if !ok {
+		t.Fatal("prefix range upper failed")
+	}
+	count = 0
+	it = view.Range(lo, hi)
+	for {
+		_, _, next := it.Next()
+		if !next {
+			break
+		}
+		count++
+	}
+	if count != 2 { // scores 5 and 10
+		t.Fatalf("us/active/(1,10] count = %d, want 2", count)
+	}
+}
+
+func TestIndexTermPrefixBoundsZeroAllocs(t *testing.T) {
+	components := []KeyComponent{
+		indexTerm(KindString, `"us-west"`),
+		indexTerm(KindNumber, "42"),
+	}
+	dst := make([]byte, 0, 64)
+	allocs := testing.AllocsPerRun(100, func() {
+		var ok bool
+		dst, ok = AppendPrefixLower(dst[:0], components)
+		if !ok {
+			panic("lower failed")
+		}
+		dst, ok = AppendPrefixUpper(dst[:0], components)
+		if !ok {
+			panic("upper failed")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("prefix bounds allocated %.2f times, want 0", allocs)
+	}
+}

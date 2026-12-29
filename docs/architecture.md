@@ -1,6 +1,6 @@
 # Architecture
 
-`vibetin` provides three focused, zero-CGO search engines built on `github.com/thesyncim/vibekit` (`bytemap`, `crc32c`, `filterset`, `flatmap`, `bufpoison`) and `github.com/thesyncim/vibemem` (`TieredSlab`, `SlabLease`).
+`vibetin` provides four focused, zero-CGO search and inverted-index packages built on `github.com/thesyncim/vibekit` (`bytemap`, `crc32c`, `filterset`, `flatmap`, `bufpoison`, `orderedkey`) and `github.com/thesyncim/vibemem` (`TieredSlab`, `SlabLease`).
 
 ## `tin` — Positional Inverted Index & TINQL
 
@@ -29,6 +29,15 @@
 - **Query execution**: `SearchSubstringInto` performs exact candidate lookup using rarest-first intersection; `SearchSimilarInto` (`%`) applies exact length-bound pruning and T-occurrence WAND accumulation; `SearchTopKInto` (`<->`) uses progressive rarest-first accumulation with dynamic lower-bound tightening. All three execute at 0 B/op, 0 allocs/op on warm `SearchScratch`.
 - **Persistence (`.vtrgm`, v1)**: 64-byte header (`VTRGM001` magic, flags, header CRC-32C), streaming body checksummed via `internal/indexio.Reader`, and 24-byte footer (`VTRGMEND` magic, body CRC-32C). `Save` writes atomically via `internal/idxutil/indexfile.Format` (temp file, `chmod 0600`, flush, fsync, close, rename, dir fsync).
 
+## `termleaf` — Exact-Term Inverted-Index Leaf Codecs (`VJTL` / `VJDS`)
+
+- **Zero `unsafe`, zero CGO, storage-independent**: encodes and validates immutable exact-term inverted-index leaves independent of physical page managers, WALs, or filesystems.
+- **Canonical compound term keys (`key.go`, `key_hash.go`)**: built on `github.com/thesyncim/vibekit/orderedkey` for up to `MaxComponents = 8` ascending scalar JSON components (`null`, `bool`, `number`, `string`), with prefix lower/upper bound helpers, full canonicality validation, and a register-passing SipHash-1-3 keyed routing fingerprint (`KeyHashBytes`, `RouteHash`).
+- **Deterministic content-defined leaf cutting (`cutter.go`)**: partitions sorted term streams purely as a function of content (never mutation history) via three rules: SipHash run boundaries (`CutThreshold = 256 / 65536`), absolute giant-term tile stripes (`StripeTiles = 2048`), and greedy byte-budget hard caps using an upper-bound size estimator.
+- **General `VJTL` leaf format (`leaf.go`)**: restart-key prefix compression (`RestartInterval = 8`), open-addressed SipHash equality table, Castagnoli CRC-32C integrity checksum, direct-block encodings (`Direct1`, `DirectN`, `Direct1Contiguous`, `DirectN1Contiguous`, `DirectN2Contiguous`, `DirectN1SameChunk`, `Direct1SameRow`, `DirectN1SameMask`), global direct blocks, and dictionary deduplication for repeated adaptive payloads (`> InlineBytes`). Safe `OneMaskWordsInto` decodes unaligned little-endian slices without `unsafe`.
+- **Dense `VJDS` leaf format (`dense.go`)**: compact layout for fixed-width single-row chunk-0 terms using shared prefix/tail stripping, sequential/bitmap/alphabet-compressed lookup, and implicit, byte, uint16, packed (9–15 bit), or block-coded offsets.
+- **Pluggable adaptive tile postings (`adaptive.go`)**: direct chunk-0 and dense leaves require no external codec. Multi-mask adaptive `VJTP` tile postings integrate through the optional `AdaptiveCodec` interface (`AppendWithCodec`, `OpenWithCodec`, `Builder.SetAdaptiveCodec`), mirroring `github.com/thesyncim/vibecodec/termposting.Posting` without duplicating it or introducing circular module dependencies.
+
 ## Go 1.27 SIMD & Bit-Identical Fallbacks
 
 All SIMD kernels use build tag `go1.27 && !go1.28 && goexperiment.simd && (amd64 || arm64)` with `simd/archsimd`. On `amd64`, AVX2 availability is checked at `init()` so binaries built with `GOAMD64=v1` remain safe on older CPUs. On `arm64`, NEON is baseline.
@@ -48,3 +57,4 @@ All SIMD kernels use build tag `go1.27 && !go1.28 && goexperiment.simd && (amd64
 - **`pgfts.TSVector`, `TSQuery`, `BP128Index`, `BP128BMWIndex`**: immutable after construction; `Match`, `Rank`, `RankCD`, and BMW search are safe for concurrent reads when each goroutine owns its scratch buffer.
 - **`trgm.TrigramIndex`**: `SearchScratch` and `WordScratch` are per-goroutine caller-owned buffers; synchronize concurrent mutations (`Insert`/`Update`/`Delete`/`Compact`) with reads externally or via the caller's lock.
 - **`internal/idxutil`**: `IDMap`, `FlatMap`, and `TermMap` are not thread-safe; callers own synchronization. Do not copy populated tables.
+- **`termleaf.View`**: immutable after `Open` / `OpenWithCodec`; safe for concurrent read calls across goroutines (the retained `LiveLookup` and optional `AdaptiveCodec` must remain valid and safe for concurrent reads). `termleaf.Builder` is single-goroutine reusable workspace scratch.

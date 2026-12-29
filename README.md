@@ -1,6 +1,6 @@
 # vibetin
 
-Pure-Go, zero-CGO SIMD full-text search, PostgreSQL `tsvector`/`tsquery`, and trigram index engine (`tin`, `pgfts`, `trgm`) built on [`github.com/thesyncim/vibekit`](https://github.com/thesyncim/vibekit) and [`github.com/thesyncim/vibemem`](https://github.com/thesyncim/vibemem).
+Pure-Go, zero-CGO SIMD full-text search, PostgreSQL `tsvector`/`tsquery`, trigram, and exact-term inverted-index leaf engine (`tin`, `pgfts`, `trgm`, `termleaf`) built on [`github.com/thesyncim/vibekit`](https://github.com/thesyncim/vibekit) and [`github.com/thesyncim/vibemem`](https://github.com/thesyncim/vibemem).
 
 ## Guarantees
 
@@ -16,6 +16,7 @@ Pure-Go, zero-CGO SIMD full-text search, PostgreSQL `tsvector`/`tsquery`, and tr
 | [`tin`](tin/) | Positional inverted index, PlanetScale-TIN-compatible tokenizer & TINQL evaluator, BM25 / Block-Max WAND scoring, Portuguese analyzer, multi-field & distributed scatter-gather, `.tinF` streaming sealed reader/writer, `tinI` snapshot wire format |
 | [`pgfts`](pgfts/) | PostgreSQL-compatible `tsvector` / `tsquery` parsing, `simple`/`english`/`portuguese` configs, `@@` match, `ts_rank`, `ts_rank_cd`, `ts_headline`, `PGB1` BP128 index + Block-Max WAND BM25, delta overlay, and `tin` query compiler |
 | [`trgm`](trgm/) | `pg_trgm`-compatible trigram extraction, `LIKE`/`ILIKE` substring search, `%` similarity & `<->` Top-K KNN, BP128 + delta-varint postings, SIMD posting intersection, and `.vtrgm` atomic persistence |
+| [`termleaf`](termleaf/) | Zero-`unsafe`, storage-independent exact-term inverted-index leaf codecs (`VJTL` prefix-compressed restart-key leaves + `VJDS` dense fixed-width leaves), canonical compound scalar keys (`vibekit/orderedkey`), SipHash-1-3 routing, deterministic content-defined leaf cutting, and pluggable `AdaptiveCodec` for `VJTP` tile postings |
 
 Internal support packages under `internal/`:
 - `internal/idxutil` — compact pointer-free `IDMap`, `FlatMap`, and `TermMap` used by `trgm`
@@ -93,6 +94,12 @@ Measured on **Apple M4 Max**, `go1.27.0 darwin/arm64`, `GOEXPERIMENT=simd`, `-be
 | `trgm` | `BP128Decode/bw12_SIMD` | 24.66 ns/op | 3.3x vs scalar (81.37 ns) | 0 B/op, 0 allocs |
 | `trgm` | `Similarity` | 68.62 ns/op | — | 0 B/op, 0 allocs |
 | `trgm` | `ExtractPatternTrigramsInto` | 104.4 ns/op | — | 0 B/op, 0 allocs |
+| `termleaf` | `HotEquality/high-cardinality/one-wide-mask` | 16.93 ns/op | — | 0 B/op, 0 allocs |
+| `termleaf` | `HotEquality/high-cardinality/singleton` | 18.66 ns/op | — | 0 B/op, 0 allocs |
+| `termleaf` | `HotEquality/low-cardinality/singleton` | 93.35 ns/op | — | 0 B/op, 0 allocs |
+| `termleaf` | `HotEquality/low-cardinality/one-wide-mask` | 99.83 ns/op | — | 0 B/op, 0 allocs |
+| `termleaf` | `LeafBytes/low-cardinality/singleton` | 1.156 B/posting | 74 B total (64 postings) | 0 B/op, 0 allocs |
+| `termleaf` | `LeafBytes/low-cardinality/one-wide-mask` | 1.266 B/posting | 81 B total (64 postings) | 0 B/op, 0 allocs |
 
 ## Documentation
 
@@ -110,6 +117,7 @@ GOEXPERIMENT=simd go test -count=1 ./...
 go test -run=^$ -fuzz=FuzzParseAndFold -fuzztime=2s ./tin
 go test -run=^$ -fuzz=FuzzParseAndEval -fuzztime=2s ./pgfts
 go test -run=^$ -fuzz=FuzzExtractAndCodec -fuzztime=2s ./trgm
+go test -run=^$ -fuzz=FuzzOpenLeaf -fuzztime=2s ./termleaf
 ```
 
 ## License
