@@ -1,6 +1,6 @@
 # Architecture
 
-`vibetin` provides four focused, zero-CGO search and inverted-index packages built on `github.com/thesyncim/vibekit` (`bytemap`, `crc32c`, `filterset`, `flatmap`, `bufpoison`, `orderedkey`), `github.com/thesyncim/vibemem` (`TieredSlab`, `SlabLease`, `memlife`), and `github.com/thesyncim/vibecodec/bp128`.
+`vibetin` provides five focused, zero-CGO search and inverted-index packages built on `github.com/thesyncim/vibekit` (`bytemap`, `cores`, `crc32c`, `filterset`, `flatmap`, `bufpoison`, `orderedkey`), `github.com/thesyncim/vibemem` (`TieredSlab`, `SlabLease`, `memlife`), and `github.com/thesyncim/vibecodec/bp128`.
 
 ## `tin` — Positional Inverted Index & TINQL
 
@@ -38,6 +38,13 @@
 - **Dense `VJDS` leaf format (`dense.go`)**: compact layout for fixed-width single-row chunk-0 terms using shared prefix/tail stripping, sequential/bitmap/alphabet-compressed lookup, and implicit, byte, uint16, packed (9–15 bit), or block-coded offsets.
 - **Pluggable adaptive tile postings (`adaptive.go`)**: direct chunk-0 and dense leaves require no external codec. Multi-mask adaptive `VJTP` tile postings integrate through the optional `AdaptiveCodec` interface (`AppendWithCodec`, `OpenWithCodec`, `Builder.SetAdaptiveCodec`), mirroring `github.com/thesyncim/vibecodec/termposting.Posting` without duplicating it or introducing circular module dependencies.
 
+## `exacttrie` — Static Prefix Trie, RFC 6901 Extractor & Posting Ordering
+
+- **Zero `unsafe`, zero CGO, storage-independent**: compiles all exact index specs of a table (up to `MaxCols = 64` unique leaf paths, `MaxIndexColumns = 8` components per index, `MaxDepth = 32` nesting) into a contiguous pointer-free flat prefix trie (with FNV-1a open-addressed hash lookup on fanout ≥ 4 and a 64-bit length mask) plus a shared-prefix canonical-term DAG.
+- **Zero-copy JSON extraction (`extract.go`, `jsonscan.go`)**: single recursive pass supporting nested paths, RFC 6901 `~0`/`~1` escapes, empty-string key `"/"`, JSON-escaped object keys (including UTF-16 surrogate pairs), and canonical array indices using 8-byte SWAR plain-ASCII scanning (`encoding/binary`, zero `unsafe`). Returns borrowed `[]byte` slices with `0 B/op, 0 allocs/op` warm.
+- **Shared-prefix DAG term encoding & typed-column fast path (`term.go`)**: memoizes component encodings (`vibekit/orderedkey`) and shared DAG prefixes into `termleaf.MaxKeyBytes`-bounded canonical keys. Unshared terminal DAG nodes materialize straight into `termOut`. `PlanMutationInto` skips untouched indexes via `(changedMask & colMask) == 0`; `EncodeFromTypedColumnsInto` bypasses JSON parsing completely on flat-only plans (`IsFlatOnly()`), failing closed on NaN/Inf, invalid UTF-8, or unknown scalar kinds.
+- **Parallel bucket ordering & run cutting (`order.go`)**: `BucketScratch` coalesces `(key, slot)` postings across 4 × 64-slot quadrants with shared key storage. `OrderBuckets` partitions sorted buckets across `vibekit/cores` workers using sample-based range bounds and big-endian prefix-stripped 8-byte sort keys. `Range.EachRun` emits deterministic `termleaf.RunCut` runs ready for `termleaf.CutLeaves`; `ValidateUnique` enforces SQL NULL-permitting uniqueness using `termleaf.KeyArity`.
+
 ## Go 1.27 SIMD & Bit-Identical Fallbacks
 
 All SIMD kernels use build tag `go1.27 && !go1.28 && goexperiment.simd && (amd64 || arm64)` with `simd/archsimd`. On `amd64`, AVX2 availability is checked at `init()` so binaries built with `GOAMD64=v1` remain safe on older CPUs. On `arm64`, NEON is baseline.
@@ -58,3 +65,4 @@ All SIMD kernels use build tag `go1.27 && !go1.28 && goexperiment.simd && (amd64
 - **`trgm.TrigramIndex`**: `SearchScratch` and `WordScratch` are per-goroutine caller-owned buffers; synchronize concurrent mutations (`Insert`/`Update`/`Delete`/`Compact`) with reads externally or via the caller's lock.
 - **`internal/idxutil`**: `IDMap`, `FlatMap`, and `TermMap` are not thread-safe; callers own synchronization. Do not copy populated tables.
 - **`termleaf.View`**: immutable after `Open` / `OpenWithCodec`; safe for concurrent read calls across goroutines (the retained `LiveLookup` and optional `AdaptiveCodec` must remain valid and safe for concurrent reads). `termleaf.Builder` is single-goroutine reusable workspace scratch.
+- **`exacttrie.Plan`**: immutable after `Compile`; safe for concurrent reads/extractions/encodings across goroutines when each caller owns its `ExtractScratch` or `TermScratch`. `exacttrie.BucketScratch` is single-goroutine reusable scratch. `exacttrie.Order` is read-only after `OrderBuckets`.

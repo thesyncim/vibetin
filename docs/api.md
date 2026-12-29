@@ -1,6 +1,6 @@
 # API Reference
 
-Full godoc is available locally with `go doc ./tin`, `go doc ./pgfts`, `go doc ./trgm`, and `go doc ./termleaf`.
+Full godoc is available locally with `go doc ./tin`, `go doc ./pgfts`, `go doc ./trgm`, `go doc ./termleaf`, and `go doc ./exacttrie`.
 
 ## `github.com/thesyncim/vibetin/tin`
 
@@ -110,3 +110,25 @@ Full godoc is available locally with `go doc ./tin`, `go doc ./pgfts`, `go doc .
 - `KeyEncodedSize`, `AppendKey`, `AppendPrefixLower`, `AppendPrefixUpper`, `KeyContainsNull`, `KeyArity`, `ValidKey`, `RouteHash`, `KeyHashBytes`, `OpenKeyRecord`, `AdmittedKeyRecord`
 - `CutThreshold` (`256`), `StripeTiles` (`2048`), `CutBudget`, `PackCutBudget`, `RunCut`, `CatalogRunCut`, `Stripe`
 - `EstimatePostingBytes`, `EstimateTermBytes`, `EstimateChunk0TermBytes`, `IsGiant`, `CutLeaves`, `CutGiantTerm`
+
+## `github.com/thesyncim/vibetin/exacttrie`
+
+### Plan Compilation & RFC 6901 Parsing
+- `MaxCols` (`64`), `MaxDepth` (`32`), `MaxIndexColumns` (`termleaf.MaxComponents`)
+- `ErrInvalidSpec`, `ErrTooManyCols`, `ErrMalformedJSON`, `ErrTermTooLarge`
+- `Compile(indexes [][]string) (*Plan, error)`, `ParseRFC6901Tokens(spec string) ([][]byte, error)`
+- `Plan`: `IsFlatOnly`, `TopLevelColID`, `ColCount`, `IndexCount`, `DAGNodeCount`, `ColMask`, `Arity`
+
+### Zero-Alloc Extraction & Shared-Prefix DAG Encoding
+- `ExtractScratch`: `RawValue(col int) []byte`, `PresentMask() uint64`
+- `(p *Plan) ExtractFieldsInto(raw []byte, sc *ExtractScratch) (uint64, error)`, `ComputeChangedMask(oldSc, newSc *ExtractScratch) uint64`
+- `TypedKind`: `TypedNull`, `TypedBool`, `TypedInt64`, `TypedFloat64`, `TypedText`, `TypedBytes`; `TypedColumn`
+- `TermScratch`: `ExtractScratch`, `ResetForPlan`, `SetPendingTyped`, `ClearPendingTyped`
+- `(p *Plan) EncodeIndexTermInto`, `EncodeFromTypedColumnsInto`, `PlanMutationInto`, `DeriveLeafTermsInto`
+
+### Bucket Coalescing, Parallel Ordering & Run Cutting
+- `DefaultRangePostings`, `DefaultRangesPerWorker`, `ErrRangeOverflow`, `ErrDuplicateBucket`, `ErrMissingLiveTile`, `ErrInvalidTerm`, `ErrDuplicateTerm`
+- `Posting`, `Bucket` (`Key`, `TermRows`, `Walk`), `TermWalk` (`Next`, `Key`, `Masks`, `Rows`), `BucketScratch` (`Reset`, `Add`, `Build`)
+- `Item`, `Range` (`Key`, `TermEnd`, `EachRun`), `TermRun`
+- `Order`, `OrderBuckets`, `OrderBucketsWithWorkers`, `(o *Order) ValidateUnique`, `ValidateUniqueWithWorkers`, `FindOwner`
+- `EachInParallel(workers, count int, do func(worker, i int) error) error`

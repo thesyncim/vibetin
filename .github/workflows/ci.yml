@@ -30,6 +30,7 @@ jobs:
           go test -run=^$ -fuzz=FuzzExtractAndCodec -fuzztime=2s ./trgm
           go test -run=^$ -fuzz=FuzzOpenLeaf -fuzztime=2s ./termleaf
           go test -run=^$ -fuzz=FuzzBP128 -fuzztime=2s ./termleaf
+          go test -run=^$ -fuzz=FuzzExtractAndEncode -fuzztime=2s ./exacttrie
 
   cross-build:
     runs-on: ubuntu-latest
