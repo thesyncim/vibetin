@@ -92,10 +92,12 @@ Full godoc is available locally with `go doc ./tin`, `go doc ./pgfts`, `go doc .
 - `AppendWithCodec(dst []byte, storeID [16]byte, terms []Term, codec AdaptiveCodec) ([]byte, error)`
 - `Open(encoded []byte, storeID [16]byte, live LiveLookup) (View, error)`
 - `OpenWithCodec(encoded []byte, storeID [16]byte, live LiveLookup, codec AdaptiveCodec) (View, error)`
+- `OpenBuilt(encoded []byte, storeID [16]byte, live LiveLookup) (View, error)`
+- `OpenBuiltWithCodec(encoded []byte, storeID [16]byte, live LiveLookup, codec AdaptiveCodec) (View, error)`
 - `Builder`: `SetAdaptiveCodec(codec AdaptiveCodec)`, `Append(dst, storeID, terms)`, `AppendReusing(spares, storeID, terms)`
-- `View`: `WithLive`, `Len`, `PostingLen`, `DictionaryLen`, `EncodedBytes`, `FirstCanonical`, `FirstPostingTile`, `Lookup`, `LookupRecord`, `LookupDirectBlock`, `LookupGlobalMask`, `GlobalDirectBlock`, `Range`, `Ordered`
-- `DirectBlockView`: `OneMaskBits`, `OneMaskWordsInto`, `OneMaskWordsCount`, `SingletonRun`, `SingletonRows`, `Iterator`
-- Iterators: `Match`, `Iterator`, `PostingIterator`, `AggregateIterator`, `PostingView`, `MaskIterator`, `DirectBlockIterator`
+- `View`: `WithLive`, `Len`, `PostingLen`, `DictionaryLen`, `EncodedBytes`, `FirstCanonical`, `FirstPostingTile`, `Lookup`, `LookupRecord`, `LookupDirectBlock`, `LookupGlobalMask`, `GlobalDirectBlock`, `Range`, `RangeBounds`, `AppendKeyAt`, `VisitRangeMasks`, `Ordered`
+- `DirectBlockView`: `OneMaskBits`, `OneMaskWordsInto`, `OneMaskWordsCount`, `SingletonRun`, `SingletonRows`, `ForEachBP128`, `Iterator`
+- Iterators: `Match`, `Iterator`, `PostingIterator`, `AggregateIterator` (`Next`, `Seek`), `PostingView`, `MaskIterator`, `DirectBlockIterator`
 
 ### Adaptive Tile Posting Interface
 - `TileChunks` (`64`), `TileRows` (`4096`), `InlineBytes` (`24`), `DenseBytes` (`512`), `MaxPayloadBytes` (`512`)
@@ -105,6 +107,6 @@ Full godoc is available locally with `go doc ./tin`, `go doc ./pgfts`, `go doc .
 
 ### Canonical Keys & Content-Defined Cutting
 - `MaxComponents` (`8`), `MaxKeyBytes` (`4096`), `KeyKind`, `KeyDirection`, `Ascending`, `KeyComponent`, `KeyRecord`
-- `KeyEncodedSize`, `AppendKey`, `AppendPrefixLower`, `AppendPrefixUpper`, `KeyContainsNull`, `ValidKey`, `RouteHash`, `KeyHashBytes`, `OpenKeyRecord`
+- `KeyEncodedSize`, `AppendKey`, `AppendPrefixLower`, `AppendPrefixUpper`, `KeyContainsNull`, `KeyArity`, `ValidKey`, `RouteHash`, `KeyHashBytes`, `OpenKeyRecord`, `AdmittedKeyRecord`
 - `CutThreshold` (`256`), `StripeTiles` (`2048`), `CutBudget`, `PackCutBudget`, `RunCut`, `CatalogRunCut`, `Stripe`
 - `EstimatePostingBytes`, `EstimateTermBytes`, `EstimateChunk0TermBytes`, `IsGiant`, `CutLeaves`, `CutGiantTerm`

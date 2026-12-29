@@ -10,8 +10,11 @@
 //   - VJTL: prefix-compressed restart-key leaves (restart interval 8) with an
 //     open-addressed SipHash equality table, adaptive direct-block encodings
 //     for 1- and 2-mask / contiguous / same-chunk / same-row / same-mask tile
-//     postings, optional dictionary deduplication for repeated adaptive
-//     payloads, and a Castagnoli CRC-32C integrity checksum.
+//     postings, BP128 bit-packed non-contiguous Direct1 and DirectN(count=1)
+//     posting blocks (via github.com/thesyncim/vibecodec/bp128) with
+//     fail-closed canonicality validation, optional dictionary deduplication
+//     for repeated adaptive payloads, and a Castagnoli CRC-32C integrity
+//     checksum.
 //   - VJDS: compact dense leaves for fixed-width single-row chunk-0 terms with
 //     prefix/tail stripping, sequential/bitmap/alphabet-compressed lookup, and
 //     implicit/byte/uint16/packed/block-coded offsets.

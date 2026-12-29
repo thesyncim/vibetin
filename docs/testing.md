@@ -23,6 +23,7 @@ go test -run=^$ -fuzz=FuzzParseAndFold -fuzztime=2s ./tin
 go test -run=^$ -fuzz=FuzzParseAndEval -fuzztime=2s ./pgfts
 go test -run=^$ -fuzz=FuzzExtractAndCodec -fuzztime=2s ./trgm
 go test -run=^$ -fuzz=FuzzOpenLeaf -fuzztime=2s ./termleaf
+go test -run=^$ -fuzz=FuzzBP128 -fuzztime=2s ./termleaf
 ```
 
 ## Benchmarks

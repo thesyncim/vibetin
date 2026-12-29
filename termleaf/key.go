@@ -200,59 +200,77 @@ func AppendPrefixUpper(dst []byte, components []KeyComponent) ([]byte, bool) {
 // KeyContainsNull reports whether a complete canonical ascending
 // tuple contains a NULL component. The second result reports whether key is a
 // valid tuple emitted by AppendKey. It performs no allocation.
+func KeyContainsNull(key []byte) (bool, bool) {
+	_, containsNull, valid := KeyArity(key)
+	return containsNull, valid
+}
+
+// KeyArity is KeyContainsNull that also counts the tuple's components.
 // orderedkey's ascending tags all have their high bit clear; descending tags
 // have it set.
-func KeyContainsNull(key []byte) (bool, bool) {
+func KeyArity(key []byte) (count int, containsNull, valid bool) {
+	// Most keys are short, and a stack array is cleared on every call.
+	if len(key) <= 64 {
+		var decoded, canonical [128]byte
+		return keyArity(key, decoded[:0], canonical[:0])
+	}
+	return longKeyArity(key)
+}
+
+//go:noinline
+func longKeyArity(key []byte) (count int, containsNull, valid bool) {
+	var decoded [MaxKeyBytes + 32]byte
+	var canonical [MaxKeyBytes]byte
+	return keyArity(key, decoded[:0], canonical[:0])
+}
+
+func keyArity(key, decodedStorage, canonicalStorage []byte) (count int, containsNull, valid bool) {
 	if len(key) < 3 || len(key) > MaxKeyBytes ||
 		key[0] != indexTermKeyVersion ||
 		key[len(key)-1] != indexTermKeyTerminator {
-		return false, false
+		return 0, false, false
 	}
 	body := key[1 : len(key)-1]
-	count := 0
-	containsNull := false
-	var decodedStorage [MaxKeyBytes + 32]byte
-	var canonicalStorage [MaxKeyBytes]byte
 	for offset := 0; offset < len(body); {
 		if body[offset]&0x80 != 0 || count == MaxComponents {
-			return false, false
+			return 0, false, false
 		}
 		component, decoded, next, err := orderedkey.DecodeComponent(
-			decodedStorage[:0], body, offset,
+			decodedStorage, body, offset,
 		)
 		if err != nil || component.Descending || next <= offset {
-			return false, false
+			return 0, false, false
 		}
 		var canonical []byte
 		var ok bool
 		switch component.Kind {
 		case orderedkey.KindNull:
 			containsNull = true
-			canonical, ok = orderedkey.AppendNull(canonicalStorage[:0], orderedkey.Ascending)
+			canonical, ok = orderedkey.AppendNull(canonicalStorage, orderedkey.Ascending)
 		case orderedkey.KindBool:
-			canonical, ok = orderedkey.AppendBool(canonicalStorage[:0], component.Bool, orderedkey.Ascending)
+			canonical, ok = orderedkey.AppendBool(canonicalStorage, component.Bool, orderedkey.Ascending)
 		case orderedkey.KindNumber:
 			canonical, ok = orderedkey.AppendNumber(
-				canonicalStorage[:0],
+				canonicalStorage,
 				decoded[component.PayloadStart:component.PayloadEnd],
 				orderedkey.Ascending,
 			)
 		case orderedkey.KindString:
 			canonical, ok = orderedkey.AppendString(
-				canonicalStorage[:0],
+				canonicalStorage,
 				decoded[component.PayloadStart:component.PayloadEnd],
 				orderedkey.Ascending,
 			)
 		default:
-			return false, false
+			return 0, false, false
 		}
 		if !ok || !bytes.Equal(canonical, body[offset:next]) {
-			return false, false
+			return 0, false, false
 		}
 		offset = next
 		count++
 	}
-	return containsNull, count != 0
+	return count, containsNull, count != 0
 }
 
 // ValidKey reports whether key is one complete canonical ascending
@@ -273,6 +291,8 @@ func RouteHash(storeID [16]byte, canonical []byte) uint64 {
 type KeyRecord struct {
 	RouteHash uint64
 	Canonical []byte
+	// canonical tells the leaf builder that the bytes have been checked.
+	canonical bool
 }
 
 // OpenKeyRecord validates canonical and builds its keyed route.
@@ -283,7 +303,19 @@ func OpenKeyRecord(storeID [16]byte, canonical []byte) (KeyRecord, bool) {
 	return KeyRecord{
 		RouteHash: RouteHash(storeID, canonical),
 		Canonical: canonical,
+		canonical: true,
 	}, true
+}
+
+// AdmittedKeyRecord is OpenKeyRecord for a key read from an opened leaf,
+// which has been checked with its leaf. Decoding the key again would cost
+// more than all else that a fold does with it.
+func AdmittedKeyRecord(storeID [16]byte, canonical []byte) KeyRecord {
+	return KeyRecord{
+		RouteHash: RouteHash(storeID, canonical),
+		Canonical: canonical,
+		canonical: true,
+	}
 }
 
 // SameIdentity uses RouteHash as a fast rejection and always compares the full

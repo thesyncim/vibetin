@@ -168,7 +168,7 @@ func appendDenseLeaf(dst []byte, terms []indexTermLeafDerivedTerm, keyBytes int,
 	return dst, true
 }
 
-func openDenseLeaf(raw []byte, storeID [16]byte, live LiveLookup) (View, error) {
+func openDenseLeaf(raw []byte, storeID [16]byte, live LiveLookup, admit bool) (View, error) {
 	n := int(binary.LittleEndian.Uint16(raw[6:]))
 	size := int(binary.LittleEndian.Uint16(raw[8:]))
 	prefix := int(binary.LittleEndian.Uint16(raw[10:]))
@@ -189,7 +189,7 @@ func openDenseLeaf(raw []byte, storeID [16]byte, live LiveLookup) (View, error) 
 		return View{}, indexTermLeafCorrupt("dense posting width")
 	}
 	if n < 4 || size > MaxKeyBytes || prefix+width > size || width < 1 || binary.LittleEndian.Uint64(raw[14:])>>38 != 0 || live == nil ||
-		raw[4] != indexTermLeafVersion || binary.LittleEndian.Uint32(raw[28:]) != indexTermLeafChecksum(raw) ||
+		raw[4] != indexTermLeafVersion || admit && binary.LittleEndian.Uint32(raw[28:]) != indexTermLeafChecksum(raw) ||
 		keys+uint64(postingBytes) != uint64(len(raw)) {
 		return View{}, indexTermLeafCorrupt("dense layout")
 	}
@@ -232,6 +232,9 @@ func openDenseLeaf(raw []byte, storeID [16]byte, live LiveLookup) (View, error) 
 	}
 	at := len(raw) - postingBytes
 	v := View{encoded: raw, storeID: storeID, live: live, termCount: uint16(n), postingCount: uint16(n), keyAt: indexTermLeafHeaderBytes, postingAt: uint16(at), dictionaryAt: uint16(len(raw)), dictionaryDataAt: uint16(len(raw)), globalStride: byte(stride)}
+	if !admit {
+		return v, nil
+	}
 	var buf [MaxKeyBytes]byte
 	for i := 0; i < n; i++ {
 		key, _ := v.reconstructKey(i, buf[:0])
