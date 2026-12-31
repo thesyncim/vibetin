@@ -302,21 +302,40 @@ func skipJSONValue(raw []byte, pos, depth int) (int, error) {
 	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
 		if raw[pos] == '-' {
 			pos++
+			if pos >= len(raw) {
+				return 0, ErrMalformedJSON
+			}
 		}
-		for pos < len(raw) && raw[pos] >= '0' && raw[pos] <= '9' {
+		switch {
+		case raw[pos] == '0':
 			pos++
+		case raw[pos] >= '1' && raw[pos] <= '9':
+			pos++
+			for pos < len(raw) && raw[pos] >= '0' && raw[pos] <= '9' {
+				pos++
+			}
+		default:
+			return 0, ErrMalformedJSON
 		}
-		if pos < len(raw) {
-			switch raw[pos] {
-			case '-', '+', '.', 'e', 'E':
-				for pos < len(raw) {
-					switch raw[pos] {
-					case '-', '+', '.', 'e', 'E', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
-						pos++
-					default:
-						return pos, nil
-					}
-				}
+		if pos < len(raw) && raw[pos] == '.' {
+			pos++
+			if pos >= len(raw) || raw[pos] < '0' || raw[pos] > '9' {
+				return 0, ErrMalformedJSON
+			}
+			for pos < len(raw) && raw[pos] >= '0' && raw[pos] <= '9' {
+				pos++
+			}
+		}
+		if pos < len(raw) && (raw[pos] == 'e' || raw[pos] == 'E') {
+			pos++
+			if pos < len(raw) && (raw[pos] == '+' || raw[pos] == '-') {
+				pos++
+			}
+			if pos >= len(raw) || raw[pos] < '0' || raw[pos] > '9' {
+				return 0, ErrMalformedJSON
+			}
+			for pos < len(raw) && raw[pos] >= '0' && raw[pos] <= '9' {
+				pos++
 			}
 		}
 		return pos, nil

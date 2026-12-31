@@ -108,7 +108,7 @@ func (w *TermWalk) Next() bool {
 	}
 	first := &postings[w.at]
 	w.key, w.masks = w.bucket.Key(first), [4]uint64{}
-	for ; w.at < len(postings) && postings[w.at].Key == first.Key; w.at++ {
+	for ; w.at < len(postings) && postings[w.at].Key == first.Key && postings[w.at].KeyLen == first.KeyLen; w.at++ {
 		w.masks[postings[w.at].Quadrant] = postings[w.at].Bits
 	}
 	return true
@@ -192,7 +192,7 @@ func (s *BucketScratch) Build() ([]Posting, []byte) {
 	postings, keys := make([]Posting, count), make([]byte, 0, size)
 	for i := range postings {
 		postings[i] = s.rows[i]
-		if i != 0 && s.rows[i].Key == s.rows[i-1].Key {
+		if i != 0 && s.rows[i].Key == s.rows[i-1].Key && s.rows[i].KeyLen == s.rows[i-1].KeyLen {
 			postings[i].Key = postings[i-1].Key
 			continue
 		}

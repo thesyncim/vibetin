@@ -736,3 +736,27 @@ func TestBP128Unpack128Delta1AndAdd1Parity(t *testing.T) {
 		}
 	}
 }
+
+func TestBP128WireTotalDocLenOverUint32(t *testing.T) {
+	wantTotal := uint64(math.MaxUint32) + 10
+	idx := &BP128Index{
+		cfg:           ConfigEnglish,
+		numDocs:       2,
+		totalDocLen:   wantTotal,
+		avgDocLen:     float64(wantTotal) / 2,
+		docLens:       []uint32{math.MaxUint32, 10},
+		termOffs:      []uint32{0},
+		termBlockOffs: []uint32{0},
+	}
+	raw := idx.MarshalAppend(nil)
+	dec, err := UnmarshalBP128Index(raw)
+	if err != nil {
+		t.Fatalf("UnmarshalBP128Index: %v", err)
+	}
+	if dec.TotalDocLen() != wantTotal {
+		t.Fatalf("TotalDocLen = %d, want %d", dec.TotalDocLen(), wantTotal)
+	}
+	if wantAvg := float64(wantTotal) / 2; dec.avgDocLen != wantAvg {
+		t.Fatalf("avgDocLen = %v, want %v", dec.avgDocLen, wantAvg)
+	}
+}

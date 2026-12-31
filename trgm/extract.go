@@ -221,10 +221,10 @@ func ExtractWithOptionsInto(dst []uint32, text string, opts ExtractOptions) []ui
 					r0, r1 = r1, rune(nb)
 				} else {
 					dst = append(dst, PackTrigram(r0, r1, rune(nb)))
-					r0, r1 = r1, rune(nb)
-					if r0 < 0x100 {
-						pack = uint32(r0)<<16 | uint32(r1)<<8 | uint32(nb)
+					if r1 < 0x100 {
+						pack = uint32(r1)<<8 | uint32(nb)
 					}
+					r0, r1 = r1, rune(nb)
 				}
 			} else if inWord {
 				if pack != 0 {

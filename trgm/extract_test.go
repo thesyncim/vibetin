@@ -354,3 +354,58 @@ func TestWordAndStrictWordSimilarityPGParity(t *testing.T) {
 		}
 	}
 }
+
+func refExtractTrigrams(text string, opts ExtractOptions) []uint32 {
+	var out []uint32
+	var word []rune
+	flush := func() {
+		if len(word) == 0 {
+			return
+		}
+		padded := append([]rune{' ', ' '}, word...)
+		padded = append(padded, ' ')
+		for i := 0; i+3 <= len(padded); i++ {
+			out = append(out, PackTrigram(padded[i], padded[i+1], padded[i+2]))
+		}
+		word = word[:0]
+	}
+	for _, r := range text {
+		if nr := normalizeWordRune(r, opts); nr != 0 {
+			word = append(word, nr)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	if len(out) <= 1 {
+		return out
+	}
+	sortUint32s(out)
+	return dedupSortedUint32s(out)
+}
+
+func TestExtractPackTransitionFromNonLatin1ToASCII(t *testing.T) {
+	inputs := []string{
+		"αa",
+		"αab",
+		"αabc",
+		"αabcde",
+		"λxy z",
+		"中ab",
+		"中abcd",
+		"α1b2c",
+		"aαbβcd",
+		"αab!αabc",
+	}
+	for _, opts := range []ExtractOptions{{}, {CaseSensitive: true}, {Unaccent: true}} {
+		var buf []uint32
+		for _, in := range inputs {
+			got := ExtractWithOptionsInto(buf, in, opts)
+			want := refExtractTrigrams(in, opts)
+			if !slices.Equal(got, want) {
+				t.Fatalf("Extract(%q, %+v) = %#x, want %#x", in, opts, got, want)
+			}
+			buf = got
+		}
+	}
+}
