@@ -139,6 +139,13 @@ func UnmarshalSealed(b []byte) (*sealedPostings, error) {
 			(bl.idW == 0 && bl.rows > 1 && uint64(bl.rows-1) > ^uint64(0)-s.first[i]) {
 			return nil, fmt.Errorf("tin seal wire: bad block %d", i)
 		}
+		if i > 0 {
+			prev := &s.blk[i-1]
+			if uint64(prev.rows-1) > ^uint64(0)-s.first[i-1] ||
+				s.first[i] <= s.first[i-1]+uint64(prev.rows-1) {
+				return nil, fmt.Errorf("tin seal wire: block %d first out of order", i)
+			}
+		}
 		rows += uint64(bl.rows)
 	}
 	if rows != uint64(s.n) {
@@ -198,6 +205,32 @@ func UnmarshalSealed(b []byte) (*sealedPostings, error) {
 		if uint64(bl.idOff) > uint64(len(s.ids)) || uint64(bl.cntOff) > uint64(len(s.cnts)) ||
 			uint64(bl.posOff) > uint64(len(s.pos)) || uint64(bl.baseOff) > uint64(len(s.bases)) {
 			return nil, fmt.Errorf("tin seal wire: block %d offsets escape streams", i)
+		}
+		posEnd := uint64(len(s.pos))
+		if i+1 < len(s.blk) {
+			posEnd = uint64(s.blk[i+1].posOff)
+		}
+		if posEnd < uint64(bl.posOff) {
+			return nil, fmt.Errorf("tin seal wire: block %d posOff out of order", i)
+		}
+		posWords := posEnd - uint64(bl.posOff)
+		if bl.maxTF > 1 {
+			minPosWords := ((uint64(bl.maxTF)-1)*uint64(bl.posW) + 31) / 32
+			if posWords < minPosWords {
+				return nil, fmt.Errorf("tin seal wire: block %d pos escapes stream", i)
+			}
+		}
+		posBitsCap := posWords * 32
+		for j, ckpt := range bl.posCkpt {
+			if j*sealedCkptEvery >= int(bl.rows) {
+				if ckpt != 0 {
+					return nil, fmt.Errorf("tin seal wire: block %d unused posCkpt[%d] non-zero", i, j)
+				}
+				continue
+			}
+			if (j == 0 && ckpt != 0) || (j > 0 && ckpt < bl.posCkpt[j-1]) || uint64(ckpt) > posBitsCap {
+				return nil, fmt.Errorf("tin seal wire: block %d bad posCkpt[%d]", i, j)
+			}
 		}
 	}
 	return s, nil

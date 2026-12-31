@@ -90,7 +90,6 @@ func UnmarshalBP128Index(src []byte) (*BP128Index, error) {
 	numBlocks := int(binary.LittleEndian.Uint32(src[16:20]))
 	termDataLen := int(binary.LittleEndian.Uint32(src[20:24]))
 	postingsLen := int(binary.LittleEndian.Uint32(src[24:28]))
-	totalDocLen := uint64(binary.LittleEndian.Uint32(src[28:32]))
 	wantCRC := binary.LittleEndian.Uint32(src[32:36])
 	if numDocs < 0 || numTerms < 0 || numBlocks < 0 || termDataLen < 0 || postingsLen < 0 ||
 		uint64(numTerms) >= math.MaxUint32 {
@@ -111,8 +110,10 @@ func UnmarshalBP128Index(src []byte) (*BP128Index, error) {
 	}
 	pos := bp128HdrLen
 	docLens := make([]uint32, numDocs)
+	var totalDocLen uint64
 	for i := range numDocs {
 		docLens[i] = binary.LittleEndian.Uint32(src[pos:])
+		totalDocLen += uint64(docLens[i])
 		pos += 4
 	}
 	termOffs := make([]uint32, numTerms+1)

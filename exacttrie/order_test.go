@@ -270,3 +270,38 @@ func TestEachInParallel(t *testing.T) {
 		t.Fatalf("EachInParallel err = %v, want sentinel", err)
 	}
 }
+
+func TestBucketScratchEmptyKey(t *testing.T) {
+	var sc BucketScratch
+	if !sc.Add(nil, 1) || !sc.Add(nil, 65) || !sc.Add([]byte("a"), 2) || !sc.Add([]byte("a"), 130) {
+		t.Fatal("Add failed unexpectedly")
+	}
+	postings, keys := sc.Build()
+	b := Bucket{ID: 1, Postings: postings, Keys: keys}
+
+	if got := b.TermRows(nil); got != 2 {
+		t.Fatalf("TermRows(empty) = %d, want 2", got)
+	}
+	if got := b.TermRows([]byte("a")); got != 2 {
+		t.Fatalf("TermRows(a) = %d, want 2", got)
+	}
+
+	type walked struct {
+		key   string
+		masks [4]uint64
+		rows  int
+	}
+	var got []walked
+	for w := b.Walk(); w.Next(); {
+		got = append(got, walked{key: string(w.Key()), masks: w.Masks(), rows: w.Rows()})
+	}
+	if len(got) != 2 {
+		t.Fatalf("Walk yielded %d terms, want 2: %+v", len(got), got)
+	}
+	if got[0].key != "" || got[0].rows != 2 || got[0].masks != ([4]uint64{1 << 1, 1 << 1}) {
+		t.Fatalf("unexpected empty term walk: %+v", got[0])
+	}
+	if got[1].key != "a" || got[1].rows != 2 || got[1].masks != ([4]uint64{0: 1 << 2, 2: 1 << 2}) {
+		t.Fatalf("unexpected 'a' term walk: %+v", got[1])
+	}
+}

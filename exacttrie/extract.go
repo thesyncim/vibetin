@@ -66,6 +66,9 @@ func (p *Plan) ExtractFieldsInto(raw []byte, sc *ExtractScratch) (uint64, error)
 }
 
 func (p *Plan) extractChildValue(raw []byte, pos int, childIdx int32, depth int, sc *ExtractScratch) (int, error) {
+	if pos >= len(raw) {
+		return 0, ErrMalformedJSON
+	}
 	if childIdx < 0 {
 		return skipJSONValue(raw, pos, depth+1)
 	}
@@ -197,6 +200,9 @@ func (p *Plan) extractArray(raw []byte, pos int, nodeIdx int32, depth int, sc *E
 		}
 		if raw[pos] == ',' {
 			pos = skipJSONWS(raw, pos+1)
+			if pos >= len(raw) {
+				return 0, ErrMalformedJSON
+			}
 			continue
 		}
 		if raw[pos] == ']' {

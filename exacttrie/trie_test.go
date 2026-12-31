@@ -680,3 +680,57 @@ func BenchmarkPlanTrieDAG(b *testing.B) {
 		}
 	})
 }
+
+func TestExtractArrayTrailingCommaAndStrictNumbers(t *testing.T) {
+	plan, err := Compile([][]string{
+		{"/1"},
+		{"/a"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sc ExtractScratch
+
+	for _, bad := range []string{
+		`[`,
+		`[1,`,
+		`[1,   `,
+		`-`,
+		`-.1`,
+		`01`,
+		`-01`,
+		`1.`,
+		`1.e2`,
+		`1e`,
+		`1e+`,
+		`1e-`,
+		`1.2.3`,
+		`1-2`,
+		`1e2e3`,
+		`1..2--e++3`,
+		`{"a":01}`,
+		`{"a":1.}`,
+		`{"a":1e+}`,
+		`[1e]`,
+		`{"x":-}`,
+	} {
+		if _, err := plan.ExtractFieldsInto([]byte(bad), &sc); !errors.Is(err, ErrMalformedJSON) {
+			t.Errorf("ExtractFieldsInto(%q) err = %v, want ErrMalformedJSON", bad, err)
+		}
+	}
+
+	for _, good := range []string{
+		`0`,
+		`-0`,
+		`42`,
+		`-1.25e+3`,
+		`1e0`,
+		`1E-05`,
+		`0.5`,
+		`{"a":1E+02,"b":[0,-0,1.25e-4]}`,
+	} {
+		if _, err := plan.ExtractFieldsInto([]byte(good), &sc); err != nil {
+			t.Errorf("ExtractFieldsInto(%q) unexpected err: %v", good, err)
+		}
+	}
+}

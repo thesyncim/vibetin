@@ -253,6 +253,101 @@ func TestSealWireRejects(t *testing.T) {
 	}
 }
 
+func TestSealWireValidateBounds(t *testing.T) {
+	cloneSealed := func(s *sealedPostings) *sealedPostings {
+		return &sealedPostings{
+			n:     s.n,
+			occ:   s.occ,
+			first: append([]uint64(nil), s.first...),
+			blk:   append([]sealedBlock(nil), s.blk...),
+			ids:   append([]uint32(nil), s.ids...),
+			cnts:  append([]uint32(nil), s.cnts...),
+			bases: append([]uint32(nil), s.bases...),
+			pos:   append([]uint32(nil), s.pos...),
+		}
+	}
+
+	ix := topKExactIndex(t, false, 300)
+	ix.Seal()
+	var base *sealedPostings
+	ix.postIdx.ForEach(func(_ uint64, idx uint32) {
+		p := &ix.postHdrs[idx]
+		if p.sealed != nil && len(p.sealed.blk) >= 2 && p.sealed.blk[0].rows == sealedBlockRows &&
+			p.sealed.blk[0].cntW > 0 && p.sealed.blk[0].maxTF > 1 && len(p.sealed.pos) > 0 {
+			if base == nil || len(p.sealed.blk) > len(base.blk) {
+				base = cloneSealed(p.sealed)
+			}
+		}
+	})
+	if base == nil {
+		// Fall back to constructing a deterministic 2-block sealed list with positions.
+		base = &sealedPostings{
+			n:     129,
+			occ:   258,
+			first: []uint64{1, 129},
+			blk: []sealedBlock{
+				{rows: 128, idW: 0, cntW: 1, posW: 1, baseW: 1, maxTF: 2, minDocLen: 2, posOff: 0, baseOff: 0},
+				{rows: 1, idW: 0, cntW: 1, posW: 1, baseW: 1, maxTF: 2, minDocLen: 2, posOff: 4, baseOff: 4},
+			},
+			cnts:  make([]uint32, 5),
+			bases: make([]uint32, 5),
+			pos:   make([]uint32, 5),
+		}
+	}
+	if w, err := base.marshal(); err != nil {
+		t.Fatalf("base marshal: %v", err)
+	} else if _, err := UnmarshalSealed(w); err != nil {
+		t.Fatalf("base unmarshal: %v", err)
+	}
+
+	cases := map[string]func(*sealedPostings){
+		"firstEqual": func(s *sealedPostings) {
+			s.first[1] = s.first[0]
+		},
+		"firstOverlapsPrevRows": func(s *sealedPostings) {
+			s.first[1] = s.first[0] + uint64(s.blk[0].rows-1)
+		},
+		"firstPrevRowsOverflow": func(s *sealedPostings) {
+			s.first[0] = ^uint64(0)
+			s.blk[0].idW = 1
+		},
+		"posOffOutOfOrder": func(s *sealedPostings) {
+			s.blk[1].posOff = s.blk[0].posOff
+			s.blk[0].posOff = uint32(len(s.pos))
+		},
+		"posShortForMaxTF": func(s *sealedPostings) {
+			s.blk[0].maxTF = uint32(len(s.pos))*32 + 10
+		},
+		"posCkptZeroNonZero": func(s *sealedPostings) {
+			s.blk[0].posCkpt[0] = 1
+		},
+		"posCkptDecreasing": func(s *sealedPostings) {
+			s.blk[0].posCkpt[1] = 8
+			s.blk[0].posCkpt[2] = 4
+		},
+		"posCkptOutOfBounds": func(s *sealedPostings) {
+			s.blk[0].posCkpt[7] = 0xFFFF
+		},
+		"posCkptUnusedNonZero": func(s *sealedPostings) {
+			s.blk[1].posCkpt[7] = 1
+		},
+	}
+
+	for name, mut := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := cloneSealed(base)
+			mut(s)
+			w, err := s.marshal()
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if _, err := UnmarshalSealed(w); err == nil {
+				t.Fatalf("%s: corrupt wire accepted", name)
+			}
+		})
+	}
+}
+
 func BenchmarkSealWire(b *testing.B) {
 	ix := skewTopKIndex(b, true)
 	var lists []*sealedPostings
