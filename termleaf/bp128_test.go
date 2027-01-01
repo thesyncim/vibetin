@@ -361,7 +361,8 @@ func TestBP128LargePackZeroAllocs(t *testing.T) {
 					t.Fatal(err)
 				}
 			})
-			if allocs != 0 {
+			// sync.Pool.Put randomly drops 25% of items under -race.
+			if !raceEnabled && allocs != 0 {
 				t.Fatalf("%s Append(n=512) allocs = %.2f, want 0", tc.name, allocs)
 			}
 			if !bytes.Equal(dst, encoded) {
