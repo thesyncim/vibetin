@@ -1,7 +1,7 @@
-github.com/thesyncim/vibecodec v0.13.11 h1:5YGI+j9Lfu01yxPazZTN7Mu100a3o6MvsgTsyPAclG4=
-github.com/thesyncim/vibecodec v0.13.11/go.mod h1:4DW6DYd5YGoKigtAmz1tFxcA80Xvvwy83/bIolISc/U=
-github.com/thesyncim/vibekit v0.10.1 h1:NiBftCryilmM1+WSWDWS3sscRk9mJMYgR+mpkcqOAw8=
-github.com/thesyncim/vibekit v0.10.1/go.mod h1:cbNr7lM4NZyQiASe4iuHVTgdmNffSlAm4eJ2NtABBlU=
+github.com/thesyncim/vibecodec v0.15.6 h1:lUByrqFmuaBHsuzM8Kyzy9VMUylIVpS0OkwHcxozXoI=
+github.com/thesyncim/vibecodec v0.15.6/go.mod h1:tWyJT9o03aF9bLKdAxzROkQwxJt1p7pUp44plPeQ1qk=
+github.com/thesyncim/vibekit v0.11.0 h1:db9oPVBGZG93J6J3buzExh7/V4xxINiVGLAWnBPBcAg=
+github.com/thesyncim/vibekit v0.11.0/go.mod h1:cbNr7lM4NZyQiASe4iuHVTgdmNffSlAm4eJ2NtABBlU=
 github.com/thesyncim/vibemem v0.6.1 h1:aPppCnjoXuRuSIoB6VAOBz7TzV5nb8OxROhVn4xbXxA=
 github.com/thesyncim/vibemem v0.6.1/go.mod h1:UmZpOgWiYerIJfkLBl9paGnATdhNBrQTjDYcbBCYA2k=
 golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=
